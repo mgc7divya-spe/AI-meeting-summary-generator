@@ -52,7 +52,8 @@ function extractApiError(err: unknown): { status: number; message: string; code:
     return {
       status: 429,
       code: "RESOURCE_EXHAUSTED",
-      message: "Gemini API rate limit or quota exceeded. Please wait a moment or check your billing quota.",
+      message:
+        "Gemini API rate limit or free-tier quota exceeded. Wait a moment and retry, or use a billing-enabled API key in your environment variables / Settings > Secrets.",
     };
   }
   if (lower.includes("not_found") || lower.includes("404")) {
@@ -81,7 +82,105 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
         throw err;
       }
       if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+      }
+    }
+  }
+  throw lastError;
+}
+
+const SUMMARY_SYSTEM_INSTRUCTION =
+  "You are an expert executive chief-of-staff and NLP meeting analyst. Extract crisp, objective, well-structured meeting summaries, key decisions, discussion points, open questions, and assigned action items strictly from the provided source text.";
+
+async function summarizeWithFallback(prompt: string): Promise<string> {
+  const candidates: Array<{ model: string; thinking_level: "low" | "minimal" }> = [
+    { model: "gemini-4-hydrogen", thinking_level: "low" },
+    { model: "gemini-3.5-flash-lite", thinking_level: "minimal" },
+  ];
+
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const interaction = await withRetry(
+        () =>
+          ai.interactions.create({
+            model: candidate.model,
+            system_instruction: SUMMARY_SYSTEM_INSTRUCTION,
+            input: prompt,
+            generation_config: {
+              thinking_level: candidate.thinking_level,
+            },
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: SUMMARY_RESPONSE_SCHEMA,
+            },
+            store: false,
+          }),
+        candidate.model === "gemini-3.5-flash-lite" ? 2 : 1
+      );
+      const text = interaction.output_text?.trim();
+      if (text) return text;
+    } catch (err) {
+      lastError = err;
+      const parsed = extractApiError(err);
+      if (parsed.code !== "RESOURCE_EXHAUSTED" && parsed.code !== "NOT_FOUND") {
+        throw err;
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function summarizeStreamWithFallback(
+  prompt: string,
+  onFallback?: () => void
+): Promise<string> {
+  const candidates: Array<{ model: string; thinking_level: "low" | "minimal" }> = [
+    { model: "gemini-4-hydrogen", thinking_level: "low" },
+    { model: "gemini-3.5-flash-lite", thinking_level: "minimal" },
+  ];
+
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    if (i > 0 && onFallback) {
+      onFallback();
+    }
+    try {
+      const text = await withRetry(
+        async () => {
+          const stream = await ai.interactions.create({
+            model: candidate.model,
+            system_instruction: SUMMARY_SYSTEM_INSTRUCTION,
+            input: prompt,
+            generation_config: {
+              thinking_level: candidate.thinking_level,
+            },
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: SUMMARY_RESPONSE_SCHEMA,
+            },
+            stream: true,
+            store: false,
+          });
+          let fullJson = "";
+          for await (const event of stream) {
+            if (event.event_type === "step.delta" && event.delta.type === "text" && event.delta.text) {
+              fullJson += event.delta.text;
+            }
+          }
+          return fullJson.trim();
+        },
+        candidate.model === "gemini-3.5-flash-lite" ? 2 : 1
+      );
+      if (text) return text;
+    } catch (err) {
+      lastError = err;
+      const parsed = extractApiError(err);
+      if (parsed.code !== "RESOURCE_EXHAUSTED" && parsed.code !== "NOT_FOUND") {
+        throw err;
       }
     }
   }
@@ -345,25 +444,7 @@ Meeting Source Text:
 ${content.trim().slice(0, 120000)}
 """`;
 
-      const interaction = await withRetry(() =>
-        ai.interactions.create({
-          model: "gemini-4-hydrogen",
-          system_instruction:
-            "You are an expert executive chief-of-staff and NLP meeting analyst. Extract crisp, objective, well-structured meeting summaries, key decisions, discussion points, open questions, and assigned action items strictly from the provided source text.",
-          input: prompt,
-          generation_config: {
-            thinking_level: "low",
-          },
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: SUMMARY_RESPONSE_SCHEMA,
-          },
-          store: false,
-        })
-      );
-
-      const rawJson = interaction.output_text?.trim();
+      const rawJson = await summarizeWithFallback(prompt);
       if (!rawJson) {
         res.status(502).json({ error: "The model returned an empty response. Please try again." });
         return;
@@ -454,31 +535,9 @@ ${content.trim().slice(0, 120000)}
 
       sendEvent("status", { stage: "Extracting decisions, discussion points, and action items..." });
 
-      const stream = await ai.interactions.create({
-        model: "gemini-4-hydrogen",
-        system_instruction:
-          "You are an expert executive chief-of-staff and NLP meeting analyst. Extract crisp, objective, well-structured meeting summaries, key decisions, discussion points, open questions, and assigned action items strictly from the provided source text.",
-        input: prompt,
-        generation_config: {
-          thinking_level: "low",
-        },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: SUMMARY_RESPONSE_SCHEMA,
-        },
-        stream: true,
-        store: false,
+      const trimmed = await summarizeStreamWithFallback(prompt, () => {
+        sendEvent("status", { stage: "Switching to fast-quota model for summarization..." });
       });
-
-      let fullJson = "";
-      for await (const event of stream) {
-        if (event.event_type === "step.delta" && event.delta.type === "text" && event.delta.text) {
-          fullJson += event.delta.text;
-        }
-      }
-
-      const trimmed = fullJson.trim();
       if (!trimmed) {
         sendEvent("error", { error: "The model returned an empty response. Please try again." });
         clearInterval(heartbeat);

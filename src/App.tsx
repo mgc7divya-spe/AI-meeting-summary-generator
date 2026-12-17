@@ -134,38 +134,48 @@ export default function App() {
       let buffer = "";
       let summaryPayload: Record<string, unknown> | null = null;
 
+      const processFrame = (frame: string) => {
+        const lines = frame.split("\n").filter((l) => !l.startsWith(":"));
+        if (lines.length === 0) return;
+
+        let eventName = "message";
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+
+        if (dataLines.length === 0) return;
+        const payload = JSON.parse(dataLines.join("\n"));
+
+        if (eventName === "status" && payload.stage) {
+          setProcessingStage(payload.stage);
+        } else if (eventName === "error") {
+          throw new Error(payload.error || "Failed to generate meeting summary.");
+        } else if (eventName === "result") {
+          summaryPayload = payload.summary;
+        }
+      };
+
       while (true) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            processFrame(buffer);
+          }
+          break;
+        }
         buffer += decoder.decode(value, { stream: true });
 
         const frames = buffer.split("\n\n");
         buffer = frames.pop() ?? "";
 
         for (const frame of frames) {
-          const lines = frame.split("\n").filter((l) => !l.startsWith(":"));
-          if (lines.length === 0) continue;
-
-          let eventName = "message";
-          const dataLines: string[] = [];
-          for (const line of lines) {
-            if (line.startsWith("event:")) {
-              eventName = line.slice(6).trim();
-            } else if (line.startsWith("data:")) {
-              dataLines.push(line.slice(5).trim());
-            }
-          }
-
-          if (dataLines.length === 0) continue;
-          const payload = JSON.parse(dataLines.join("\n"));
-
-          if (eventName === "status" && payload.stage) {
-            setProcessingStage(payload.stage);
-          } else if (eventName === "error") {
-            throw new Error(payload.error || "Failed to generate meeting summary.");
-          } else if (eventName === "result") {
-            summaryPayload = payload.summary;
-          }
+          processFrame(frame);
         }
       }
 
