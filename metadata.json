@@ -1,0 +1,6 @@
+{
+  "name": "Cadence",
+  "description": "AI Meeting Summary Generator that converts meeting recordings, transcripts, and notes into clear summaries, key decisions, and assigned action items.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
