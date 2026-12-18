@@ -103,8 +103,8 @@ export async function summarizeWithFallback(
   prompt: string
 ): Promise<string> {
   const candidates: Array<{ model: string; thinking_level: "low" | "minimal" }> = [
+    { model: "gemini-3.5-flash-lite", thinking_level: "low" },
     { model: "gemini-4-hydrogen", thinking_level: "low" },
-    { model: "gemini-3.5-flash-lite", thinking_level: "minimal" },
   ];
 
   let lastError: unknown;
@@ -147,8 +147,8 @@ export async function summarizeStreamWithFallback(
   onFallback?: () => void
 ): Promise<string> {
   const candidates: Array<{ model: string; thinking_level: "low" | "minimal" }> = [
+    { model: "gemini-3.5-flash-lite", thinking_level: "low" },
     { model: "gemini-4-hydrogen", thinking_level: "low" },
-    { model: "gemini-3.5-flash-lite", thinking_level: "minimal" },
   ];
 
   let lastError: unknown;

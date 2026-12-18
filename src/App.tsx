@@ -100,7 +100,7 @@ export default function App() {
     setErrorMessage(null);
 
     try {
-      const response = await fetch("/api/summarize-stream", {
+      const response = await fetch("/api/summarize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -116,74 +116,16 @@ export default function App() {
         }),
       });
 
-      const contentType = response.headers.get("content-type") || "";
-      if (!response.ok && !contentType.includes("text/event-stream")) {
-        if (contentType.includes("application/json")) {
-          const errData = await response.json();
-          throw new Error(errData.error || "Failed to generate meeting summary.");
-        }
-        throw new Error(`Server returned HTTP ${response.status}. Please try again.`);
+      const data = await readJsonSafe(response);
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to generate meeting summary.");
       }
 
-      if (!response.body) {
-        throw new Error("Streaming response was not available.");
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let summaryPayload: Record<string, unknown> | null = null;
-
-      const processFrame = (frame: string) => {
-        const lines = frame.split("\n").filter((l) => !l.startsWith(":"));
-        if (lines.length === 0) return;
-
-        let eventName = "message";
-        const dataLines: string[] = [];
-        for (const line of lines) {
-          if (line.startsWith("event:")) {
-            eventName = line.slice(6).trim();
-          } else if (line.startsWith("data:")) {
-            dataLines.push(line.slice(5).trim());
-          }
-        }
-
-        if (dataLines.length === 0) return;
-        const payload = JSON.parse(dataLines.join("\n"));
-
-        if (eventName === "status" && payload.stage) {
-          setProcessingStage(payload.stage);
-        } else if (eventName === "error") {
-          throw new Error(payload.error || "Failed to generate meeting summary.");
-        } else if (eventName === "result") {
-          summaryPayload = payload.summary;
-        }
-      };
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) {
-          buffer += decoder.decode();
-          if (buffer.trim()) {
-            processFrame(buffer);
-          }
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() ?? "";
-
-        for (const frame of frames) {
-          processFrame(frame);
-        }
-      }
-
-      if (!summaryPayload) {
+      if (!data.summary) {
         throw new Error("No summary was returned by the server. Please try again.");
       }
 
-      const raw = summaryPayload as {
+      const raw = data.summary as {
         meetingTitle?: string;
         meetingDate?: string;
         durationEstimate?: string;
