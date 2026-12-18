@@ -5,7 +5,7 @@ import {
   extractApiError,
   readJsonBody,
   summarizeWithFallback,
-} from "./_lib/meetingAi";
+} from "./_lib/meetingAi.js";
 
 function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.statusCode = status;

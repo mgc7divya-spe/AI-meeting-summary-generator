@@ -5,7 +5,7 @@ import {
   extractApiError,
   readJsonBody,
   summarizeStreamWithFallback,
-} from "./_lib/meetingAi";
+} from "./_lib/meetingAi.js";
 
 export default async function handler(
   req: IncomingMessage & { body?: unknown },
